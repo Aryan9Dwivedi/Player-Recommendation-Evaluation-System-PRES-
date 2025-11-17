@@ -14,6 +14,7 @@ FBREF_FILES = {
 }
 
 MLS_MASTER_FILE = "MLS_Master.xlsx"
+CHICAGO_ROSTER_FILE = "Chicago Fire Player Stats.xlsx"  # NEW
 
 
 def _prep_single_header(df: pd.DataFrame) -> pd.DataFrame:
@@ -76,3 +77,75 @@ def load_mls_master() -> pd.DataFrame:
         raise FileNotFoundError(f"Expected MLS master file not found: {path}")
     df = pd.read_excel(path)
     return df
+
+
+def load_chicago_roster() -> pd.DataFrame:
+    """
+    Load Chicago Fire player stats for roster snapshot.
+    """
+    path: Path = DATA_RAW_DIR / CHICAGO_ROSTER_FILE
+    if not path.exists():
+        raise FileNotFoundError(f"Expected Chicago Fire roster file not found: {path}")
+    df = pd.read_excel(path)
+    return df
+
+
+def build_team_feature_matrix(fbref_data: dict) -> pd.DataFrame:
+    """
+    Build a league-wide team feature matrix for clustering / PCA.
+
+    Each row = team (Squad index)
+    Columns are per-90 or percentage metrics we care about.
+    """
+    shooting = fbref_data["shooting"].copy()
+    gca = fbref_data["gca_sca"].copy()
+    defensive = fbref_data["defensive"].copy()
+    possession = fbref_data["possession"].copy()
+
+    def _num(s: pd.Series) -> pd.Series:
+        return pd.to_numeric(s, errors="coerce")
+
+    # Start with index = Squad
+    teams = shooting.index
+
+    features = pd.DataFrame(index=teams)
+
+    # Attack: goals per 90, xG per 90
+    if {"Gls", "90s"}.issubset(shooting.columns):
+        gls = _num(shooting["Gls"])
+        nineties = _num(shooting["90s"])
+        features["goals_per_90"] = gls / nineties
+
+    if {"xG", "90s"}.issubset(shooting.columns):
+        xg = _num(shooting["xG"])
+        nineties = _num(shooting["90s"])
+        features["xg_per_90"] = xg / nineties
+
+    # Creation: SCA90, GCA90
+    if "SCA90" in gca.columns:
+        features["sca_per_90"] = _num(gca["SCA90"])
+    if "GCA90" in gca.columns:
+        features["gca_per_90"] = _num(gca["GCA90"])
+
+    # Defense: Tkl+Int per 90, Err per 90
+    if {"Tkl+Int", "90s"}.issubset(defensive.columns):
+        tklint = _num(defensive["Tkl+Int"])
+        nineties_def = _num(defensive["90s"])
+        features["tkl_int_per_90"] = tklint / nineties_def
+
+    if {"Err", "90s"}.issubset(defensive.columns):
+        err = _num(defensive["Err"])
+        nineties_def = _num(defensive["90s"])
+        features["errors_per_90"] = err / nineties_def
+
+    # Possession: progressive carries per 90 (if PrgC), possession %
+    if {"PrgC", "90s"}.issubset(possession.columns):
+        prgc = _num(possession["PrgC"])
+        nineties_poss = _num(possession["90s"])
+        features["prgc_per_90"] = prgc / nineties_poss
+
+    if "Poss" in possession.columns:
+        features["poss_pct"] = _num(possession["Poss"])
+
+    # Drop teams with too many NaNs
+    return features.dropna(how="any")

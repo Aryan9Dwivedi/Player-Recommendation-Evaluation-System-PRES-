@@ -2,6 +2,8 @@ from typing import Dict, Any
 import numpy as np
 import pandas as pd
 
+from app.analysis_engine.loader import load_chicago_roster
+
 
 def _percentile(series: pd.Series, value: float) -> float:
     """Return percentile rank of value within series (0–100)."""
@@ -62,6 +64,107 @@ def _classify_metric(
     elif is_strength:
         record["severity"] = "strong"
         strengths.append(record)
+
+
+def _compute_player_context(team_name: str) -> Dict[str, Any]:
+    """
+    Summarise player-level info for the diagnostics engine.
+    For now: special-cased to Chicago Fire via the roster file.
+    """
+    if team_name != "Chicago Fire":
+        return {}
+
+    df = load_chicago_roster().copy()
+
+    # Try to line up expected columns
+    def pick_col(cands):
+        for c in cands:
+            if c in df.columns:
+                return c
+        return None
+
+    col_name = pick_col(["Player", "Name"])
+    col_pos = pick_col(["Pos", "Position"])
+    col_age = pick_col(["Age"])
+    col_min = pick_col(["Min", "Minutes"])
+    col_gls = pick_col(["Gls", "G"])
+    col_xg = pick_col(["xG", "xG.1", "xG_total"])
+
+    # If we’re missing basic stuff, just bail gracefully
+    if not (col_name and col_min):
+        return {}
+
+    # Coerce numeric
+    for c in [col_age, col_min, col_gls, col_xg]:
+        if c:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+
+    # Sort by minutes for core spine
+    df_min_sorted = df.sort_values(col_min, ascending=False)
+
+    # A few overview metrics
+    avg_age = float(df[col_age].mean()) if col_age else None
+    total_minutes = float(df[col_min].sum())
+    total_goals = float(df[col_gls].sum()) if col_gls else None
+    total_xg = float(df[col_xg].sum()) if col_xg else None
+    goals_minus_xg = (
+        float(total_goals - total_xg)
+        if (total_goals is not None and total_xg is not None)
+        else None
+    )
+
+    # Top scorers (up to 3)
+    top_scorers = []
+    if col_gls:
+        df_gls_sorted = df.sort_values(col_gls, ascending=False)
+        for _, row in df_gls_sorted.head(3).iterrows():
+            top_scorers.append(
+                {
+                    "name": str(row[col_name]),
+                    "position": str(row[col_pos]) if col_pos and not pd.isna(row[col_pos]) else None,
+                    "age": float(row[col_age]) if col_age and not pd.isna(row[col_age]) else None,
+                    "minutes": float(row[col_min]) if not pd.isna(row[col_min]) else None,
+                    "goals": float(row[col_gls]) if not pd.isna(row[col_gls]) else None,
+                    "xg": float(row[col_xg]) if col_xg and not pd.isna(row[col_xg]) else None,
+                }
+            )
+
+    # Reliance on top scorer (share of team goals)
+    goals_share_top = None
+    if (
+        total_goals
+        and total_goals > 0
+        and top_scorers
+        and top_scorers[0]["goals"] is not None
+    ):
+        goals_share_top = float(top_scorers[0]["goals"]) / float(total_goals)
+
+    # “Core spine” – top 6 players by minutes
+    core_players = []
+    for _, row in df_min_sorted.head(6).iterrows():
+        core_players.append(
+            {
+                "name": str(row[col_name]),
+                "position": str(row[col_pos]) if col_pos and not pd.isna(row[col_pos]) else None,
+                "age": float(row[col_age]) if col_age and not pd.isna(row[col_age]) else None,
+                "minutes": float(row[col_min]) if not pd.isna(row[col_min]) else None,
+                "goals": float(row[col_gls]) if col_gls and not pd.isna(row[col_gls]) else None,
+                "xg": float(row[col_xg]) if col_xg and not pd.isna(row[col_xg]) else None,
+            }
+        )
+
+    return {
+        "overview": {
+            "avg_age": avg_age,
+            "total_minutes": total_minutes,
+            "total_goals": total_goals,
+            "total_xg": total_xg,
+            "goals_minus_xg": goals_minus_xg,
+            "top_scorer_goal_share": goals_share_top,
+        },
+        "top_scorers": top_scorers,
+        "core_players": core_players,
+    }
 
 
 def compute_team_diagnostics(
@@ -245,8 +348,12 @@ def compute_team_diagnostics(
                 higher_is_better=True,
             )
 
+    # NEW: summarise player-level context (Chicago Fire roster)
+    player_context = _compute_player_context(team_name)
+
     return {
         "stats": stats_summary,
         "team_issues": team_issues,
         "team_strengths": team_strengths,
+        "player_context": player_context,
     }

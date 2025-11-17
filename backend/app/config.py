@@ -15,7 +15,7 @@ if ENV_PATH.exists():
     load_dotenv(ENV_PATH)
 
 # Data folder: C:\Code Base\Hackathon\PRES\backend\data\raw
-DATA_RAW_DIR = BACKEND_DIR / "data" / "raw"
+DATA_RAW_DIR = BACKEND_DIR / "data" / "raw" 
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 DEFAULT_TEAM = "Chicago Fire"
