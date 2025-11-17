@@ -1,7 +1,508 @@
+/* Google Fonts - MUST BE FIRST */
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+/* Tailwind Directives */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================
+   GLOBAL STYLES & CUSTOM PROPERTIES
+   ============================================ */
+
 :root {
+  --glow-sky: rgba(14, 165, 233, 0.4);
+  --glow-emerald: rgba(16, 185, 129, 0.4);
+  --glass-bg: rgba(15, 23, 42, 0.6);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* ============================================
+   CUSTOM SCROLLBAR
+   ============================================ */
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+  transition: background 0.3s ease;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.6);
+}
+
+/* Apply to main scrollable areas */
+main::-webkit-scrollbar {
+  width: 8px;
+}
+
+main::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+main::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 10px;
+}
+
+main::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.6);
+}
+
+/* ============================================
+   ANIMATIONS
+   ============================================ */
+
+/* Gradient animation for text */
+@keyframes gradient-shift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.animate-gradient {
+  background-size: 200% 200%;
+  animation: gradient-shift 3s ease infinite;
+}
+
+/* Reveal animation */
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.reveal {
+  animation: reveal 0.6s ease-out forwards;
+}
+
+/* Staggered delays for list items */
+.reveal-1 { animation-delay: 0.1s; opacity: 0; }
+.reveal-2 { animation-delay: 0.2s; opacity: 0; }
+.reveal-3 { animation-delay: 0.3s; opacity: 0; }
+.reveal-4 { animation-delay: 0.4s; opacity: 0; }
+.reveal-5 { animation-delay: 0.5s; opacity: 0; }
+
+/* Glow pulse animation */
+@keyframes glow-pulse {
+  0%, 100% {
+    box-shadow: 0 0 20px var(--glow-sky), 0 0 40px var(--glow-emerald);
+  }
+  50% {
+    box-shadow: 0 0 30px var(--glow-sky), 0 0 60px var(--glow-emerald);
+  }
+}
+
+.glow-pulse {
+  animation: glow-pulse 3s ease-in-out infinite;
+}
+
+/* Shimmer loading effect */
+@keyframes shimmer {
+  0% {
+    background-position: -1000px 0;
+  }
+  100% {
+    background-position: 1000px 0;
+  }
+}
+
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.1) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  background-size: 1000px 100%;
+  animation: shimmer 2s infinite;
+}
+
+/* Floating animation */
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-15px);
+  }
+}
+
+.float {
+  animation: float 6s ease-in-out infinite;
+}
+
+/* Spin animation for loaders */
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 3s linear infinite;
+}
+
+/* Scale in animation */
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.scale-in {
+  animation: scale-in 0.3s ease-out forwards;
+}
+
+/* ============================================
+   UTILITY CLASSES
+   ============================================ */
+
+/* Glass morphism effect */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+}
+
+.glass-strong {
+  background: rgba(15, 23, 42, 0.8);
+  backdrop-filter: blur(16px) saturate(200%);
+  -webkit-backdrop-filter: blur(16px) saturate(200%);
+}
+
+/* Card hover effects */
+.card-hover {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.card-hover:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5),
+              0 0 30px rgba(14, 165, 233, 0.2);
+}
+
+/* Glow effects */
+.glow-sky {
+  box-shadow: 0 0 20px rgba(14, 165, 233, 0.3),
+              0 0 40px rgba(14, 165, 233, 0.1);
+}
+
+.glow-sky-strong {
+  box-shadow: 0 0 30px rgba(14, 165, 233, 0.5),
+              0 0 60px rgba(14, 165, 233, 0.3);
+}
+
+.glow-emerald {
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.3),
+              0 0 40px rgba(16, 185, 129, 0.1);
+}
+
+.glow-red {
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.3),
+              0 0 40px rgba(239, 68, 68, 0.1);
+}
+
+/* Button effects */
+.btn-primary {
+  @apply px-6 py-3 rounded-xl bg-gradient-to-r from-sky-500 to-emerald-500 
+         hover:from-sky-400 hover:to-emerald-400 
+         text-sm font-semibold shadow-lg transition-all 
+         transform hover:scale-105 active:scale-100
+         disabled:from-slate-700 disabled:to-slate-700 
+         disabled:cursor-not-allowed disabled:transform-none;
+}
+
+.btn-secondary {
+  @apply px-4 py-2 rounded-xl bg-slate-800/50 hover:bg-slate-700/50 
+         border border-white/10 text-sm transition-all
+         transform hover:scale-105 active:scale-100;
+}
+
+/* Badge styles */
+.badge {
+  @apply px-3 py-1 rounded-full text-[10px] font-semibold border;
+}
+
+.badge-success {
+  @apply badge bg-emerald-500/20 text-emerald-300 border-emerald-500/40;
+}
+
+.badge-warning {
+  @apply badge bg-amber-500/20 text-amber-300 border-amber-500/40;
+}
+
+.badge-error {
+  @apply badge bg-red-500/20 text-red-300 border-red-500/40;
+}
+
+.badge-info {
+  @apply badge bg-sky-500/20 text-sky-300 border-sky-500/40;
+}
+
+/* Status indicator */
+.status-dot {
+  @apply w-2 h-2 rounded-full;
+}
+
+.status-dot-active {
+  @apply status-dot bg-emerald-500 animate-pulse;
+}
+
+.status-dot-inactive {
+  @apply status-dot bg-slate-500;
+}
+
+/* Card base styles */
+.card {
+  @apply bg-gradient-to-br from-slate-900/90 to-slate-800/80 
+         border border-white/20 rounded-3xl shadow-2xl backdrop-blur-sm;
+}
+
+.card-dark {
+  @apply bg-black/30 border border-white/10 rounded-xl;
+}
+
+/* Section headers */
+.section-header {
+  @apply text-xs uppercase text-slate-400 tracking-wider mb-3;
+}
+
+/* ============================================
+   CUSTOM COMPONENTS
+   ============================================ */
+
+/* Progress bar */
+.progress-bar {
+  @apply w-full h-1.5 bg-slate-800 rounded-full overflow-hidden;
+}
+
+.progress-fill {
+  @apply h-full bg-gradient-to-r from-sky-500 to-emerald-500 
+         transition-all duration-1000 ease-out;
+}
+
+/* Loading spinner */
+.spinner-dual {
+  @apply relative w-16 h-16;
+}
+
+.spinner-dual::before,
+.spinner-dual::after {
+  content: '';
+  @apply absolute inset-0 border-4 rounded-full;
+}
+
+.spinner-dual::before {
+  @apply border-sky-500/30 border-t-sky-500 animate-spin;
+}
+
+.spinner-dual::after {
+  @apply border-emerald-500/30 border-b-emerald-500 animate-spin;
+  animation-direction: reverse;
+  animation-duration: 1.5s;
+}
+
+/* Stat card */
+.stat-card {
+  @apply card-dark p-3 hover:bg-black/40 transition-all;
+}
+
+/* Input styles */
+.input-dark {
+  @apply w-full bg-black/50 border border-white/20 rounded-xl px-4 py-3 
+         text-sm outline-none 
+         focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500/50 
+         transition-all backdrop-blur;
+}
+
+.textarea-dark {
+  @apply input-dark resize-none;
+}
+
+/* ============================================
+   RESPONSIVE UTILITIES
+   ============================================ */
+
+@media (max-width: 768px) {
+  .mobile-hide {
+    display: none;
+  }
+  
+  .mobile-full {
+    width: 100% !important;
+  }
+  
+  .mobile-text-sm {
+    font-size: 0.875rem !important;
+  }
+  
+  .mobile-p-4 {
+    padding: 1rem !important;
+  }
+}
+
+/* ============================================
+   PRINT STYLES
+   ============================================ */
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  
+  .print-full {
+    width: 100% !important;
+    max-width: none !important;
+  }
+  
+  .print-break-after {
+    page-break-after: always;
+  }
+  
+  .print-break-avoid {
+    page-break-inside: avoid;
+  }
+  
+  body {
+    background: white;
+    color: black;
+  }
+  
+  .card, .glass {
+    border: 1px solid #ccc;
+    box-shadow: none;
+    background: white;
+  }
+}
+
+/* ============================================
+   ACCESSIBILITY
+   ============================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (prefers-contrast: high) {
+  .glass {
+    background: rgba(15, 23, 42, 0.95);
+  }
+  
+  .border-white\/10 {
+    border-color: rgba(255, 255, 255, 0.3) !important;
+  }
+}
+
+/* Focus visible for keyboard navigation */
+*:focus-visible {
+  outline: 2px solid rgba(14, 165, 233, 0.6);
+  outline-offset: 2px;
+}
+
+button:focus-visible {
+  outline: 2px solid rgba(14, 165, 233, 0.8);
+  outline-offset: 2px;
+}
+
+/* ============================================
+   SCROLLBAR FOR SPECIFIC ELEMENTS
+   ============================================ */
+
+.roster-scroll::-webkit-scrollbar,
+.player-list-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.roster-scroll::-webkit-scrollbar-thumb,
+.player-list-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+}
+
+.roster-scroll::-webkit-scrollbar-thumb:hover,
+.player-list-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.5);
+}
+
+/* ============================================
+   COLLAPSIBLE SIDEBAR ENHANCEMENTS
+   ============================================ */
+
+/* Smooth scrollbar for sidebar nav */
+aside nav::-webkit-scrollbar {
+  width: 4px;
+}
+
+aside nav::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+}
+
+aside nav::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.5);
+}
+
+/* Poppins font for PRES */
+.font-poppins {
+  font-family: 'Poppins', 'Inter', sans-serif;
+}
+
+/* Ensure sidebar stays on top */
+aside {
+  position: relative;
+  z-index: 50;
+}
+
+/* Main content adjustment */
+main {
+  position: relative;
+  z-index: 10;
 }

@@ -37,7 +37,6 @@ def _infer_target_area(rec_input: Dict[str, Any]) -> str:
     if best_area:
         return best_area
 
-    # Fallback: look at first team issue
     issues = rec_input.get("team_issues") or []
     if issues:
         return str(issues[0].get("area", "attack")).lower()
@@ -46,31 +45,60 @@ def _infer_target_area(rec_input: Dict[str, Any]) -> str:
 
 
 def _position_filter(df: pd.DataFrame, area: str) -> pd.DataFrame:
-    """Filter players by rough positional group based on area."""
+    """
+    Filter players by positional group based on area.
+    Groups positions logically to avoid overfitting to exact position strings.
+    """
     df = df.copy()
     pos_col = _pick_col(df, ["Pos", "Position"])
     if not pos_col:
-        return df  # can't filter by position; just return all
+        return df
 
     pos_str = df[pos_col].astype(str)
+    area = (area or "attack").lower()
 
-    if area in ("defense", "goalkeeping"):
-        mask = pos_str.str.contains(r"\bD\b|\bDF\b|CB|LB|RB|WB|GK", regex=True, case=False, na=False)
+    if area == "goalkeeping":
+        mask = pos_str.str.contains(
+            r"\bGK\b|goalkeeper",
+            regex=True,
+            case=False,
+            na=False,
+        )
+    elif area == "defense":
+        mask = pos_str.str.contains(
+            r"\bD\b|\bDF\b|CB|LB|RB|LWB|RWB|FB|fullback|centre[- ]back|center[- ]back",
+            regex=True,
+            case=False,
+            na=False,
+        ) & ~pos_str.str.contains(
+            r"\bGK\b|goalkeeper",
+            regex=True,
+            case=False,
+            na=False,
+        )
     elif area in ("attack", "creation"):
-        mask = pos_str.str.contains(r"\bF\b|\bFW\b|ST|CF|WING|WG", regex=True, case=False, na=False)
+        mask = pos_str.str.contains(
+            r"\bF\b|\bFW\b|ST|CF|LW|RW|wing|Winger",
+            regex=True,
+            case=False,
+            na=False,
+        )
     else:
-        # possession / transition → midfield-ish
-        mask = pos_str.str.contains(r"\bM\b|\bMF\b|DM|CM|AM|WM", regex=True, case=False, na=False)
+        mask = pos_str.str.contains(
+            r"\bM\b|\bMF\b|DM|CM|AM|WM|midfield",
+            regex=True,
+            case=False,
+            na=False,
+        )
 
-    return df[mask]
+    filtered = df[mask]
+    return filtered if not filtered.empty else df
 
 
 def _build_feature_matrix(df: pd.DataFrame, area: str) -> Tuple[pd.DataFrame, List[str]]:
     """
-    Build a numeric feature matrix for players, tuned by area.
-
-    We try to be defensive about column names – this will not crash if some
-    columns are missing; it just ends up using fewer features.
+    Build numeric feature matrix tuned by area.
+    Defensive about missing columns—just uses what's available.
     """
     feats = pd.DataFrame(index=df.index)
 
@@ -82,10 +110,10 @@ def _build_feature_matrix(df: pd.DataFrame, area: str) -> Tuple[pd.DataFrame, Li
     min_col = _pick_col(df, ["Min", "Minutes", "Min_Played"])
     mins = num(min_col)
 
-    # Attack / creation-oriented features
+    # Attack / creation features
     if area in ("attack", "creation"):
-        gls = num(_pick_col(df, ["Gls", "G", "Goals"]))
-        xg = num(_pick_col(df, ["xG", "xg", "xG_total"]))
+        gls = num(_pick_col(df, ["Gls", "G", "Goals", "Gls.1"]))
+        xg = num(_pick_col(df, ["xG", "xg", "xG_total", "xG.1"]))
         sca90 = num(_pick_col(df, ["SCA90", "sca90", "SCA_per90"]))
         gca90 = num(_pick_col(df, ["GCA90", "gca90", "GCA_per90"]))
 
@@ -105,9 +133,9 @@ def _build_feature_matrix(df: pd.DataFrame, area: str) -> Tuple[pd.DataFrame, Li
         if gca90 is not None:
             feats["gca90"] = gca90
 
-    # Defense / possession / transition-oriented features
+    # Defense / possession / transition features
     if area in ("defense", "possession", "transition", "goalkeeping"):
-        tkl = num(_pick_col(df, ["Tkl", "Tackles"]))
+        tkl = num(_pick_col(df, ["Tkl", "Tackles", "Tkl.1"]))
         intr = num(_pick_col(df, ["Int", "Inter", "Interceptions"]))
         blocks = num(_pick_col(df, ["Blocks", "Blk"]))
         aer = num(_pick_col(df, ["AerWon", "AerialsWon", "Aerials_Won"]))
@@ -131,7 +159,6 @@ def _build_feature_matrix(df: pd.DataFrame, area: str) -> Tuple[pd.DataFrame, Li
             if errs is not None:
                 feats["errors_per90"] = errs / per90
 
-    # Clean up
     feats = feats.dropna(axis=1, how="all")
     feats = feats.dropna(axis=0, how="all")
 
@@ -140,10 +167,8 @@ def _build_feature_matrix(df: pd.DataFrame, area: str) -> Tuple[pd.DataFrame, Li
 
 def _score_players(features: pd.DataFrame, area: str) -> np.ndarray:
     """
-    Standardize features and apply a simple linear scoring model.
-
-    - All helpful metrics get +1 weight.
-    - Any metric with 'error' in its name gets a negative weight.
+    Standardize features and apply linear scoring.
+    Positive metrics get +1 weight, error metrics get -1.5 weight.
     """
     if features.empty:
         return np.zeros((0,), dtype=float)
@@ -157,8 +182,7 @@ def _score_players(features: pd.DataFrame, area: str) -> np.ndarray:
     for i, c in enumerate(cols):
         cname = c.lower()
         if "error" in cname:
-            w[i] = -1.5  # penalize errors a bit more
-        # you could add other small tweaks here if you want
+            w[i] = -1.5
 
     scores = (X * w).sum(axis=1)
     return scores
@@ -170,8 +194,7 @@ def recommend_players(
     top_n: int = 10,
 ) -> Dict[str, Any]:
     """
-    Main entrypoint: given the recommendation_input blob from analysis_json,
-    return a ranked list of recommended players.
+    Main entrypoint: given the recommendation_input, return ranked players.
     """
     rec_input = recommendation_input or {}
     team_name = rec_input.get("team_name")
@@ -179,31 +202,32 @@ def recommend_players(
 
     df = mls_players.copy()
 
-    # Exclude current team if we have a squad/team column
+    # Exclude current team
     squad_col = _pick_col(df, ["Squad", "Team", "Club"])
     if squad_col and team_name is not None:
         df = df[df[squad_col] != team_name]
 
-    # Basic minutes filter so we don't recommend players with 50 minutes
+    # Minimum minutes filter (skip players with <600 mins)
     min_col = _pick_col(df, ["Min", "Minutes", "Min_Played"])
     if min_col:
         df[min_col] = pd.to_numeric(df[min_col], errors="coerce")
-        df = df[df[min_col] >= 600]  # ~7 full games
+        df = df[df[min_col] >= 600]
 
-    # Position filter driven by area / user_needs
+    # Position filter by area
     df = _position_filter(df, area)
 
     if df.empty:
         return {
             "area": area,
             "players": [],
-            "note": "No candidates after filtering by area/position/minutes.",
+            "feature_cols": [],
+            "note": "No candidates after filtering.",
         }
 
-    # Build feature matrix and scores
+    # Build features and score
     features, feature_cols = _build_feature_matrix(df, area)
     if features.empty or not feature_cols:
-        # Fallback: no usable metrics → just return by minutes
+        # Fallback: rank by minutes
         if min_col:
             df_sorted = df.sort_values(min_col, ascending=False).head(top_n)
         else:
@@ -216,7 +240,12 @@ def recommend_players(
 
     df_sorted = df_scored.sort_values("rec_score", ascending=False).head(top_n)
 
-    return _package_response(df_sorted, area, feature_cols=feature_cols, scores=df_sorted["rec_score"].to_numpy())
+    return _package_response(
+        df_sorted,
+        area,
+        feature_cols=feature_cols,
+        scores=df_sorted["rec_score"].to_numpy(),
+    )
 
 
 def _package_response(
@@ -225,7 +254,7 @@ def _package_response(
     feature_cols: List[str],
     scores: Optional[np.ndarray],
 ) -> Dict[str, Any]:
-    """Turn the scored DataFrame into a serializable dict for the API."""
+    """Convert scored DataFrame into serializable API response."""
     players_out: List[Dict[str, Any]] = []
 
     name_col = _pick_col(df_sorted, ["Player", "Name"])
@@ -246,7 +275,9 @@ def _package_response(
                 "market_value": float(row[val_col]) if val_col and not pd.isna(row[val_col]) else None,
                 "rec_score": float(scores[i]) if scores is not None else None,
                 "key_metrics": {
-                    col: float(row[col]) for col in feature_cols if col in df_sorted.columns and not pd.isna(row[col])
+                    col: float(row[col])
+                    for col in feature_cols
+                    if col in df_sorted.columns and not pd.isna(row[col])
                 },
             }
         )

@@ -4,18 +4,36 @@ from typing import List, Dict, Any
 import json
 
 from app.llm.client import get_openai_client, get_default_model
+from app.llm.semantic_cache import embed_text, get_user_needs_cache
 
 
 def interpret_user_needs(user_text: str | None) -> List[Dict[str, Any]]:
     """
     Turn scout/coach free-text into a list of structured 'user_needs'.
 
-    If user_text is empty, returns [].
-    If the LLM call fails, falls back to a simple generic need.
+    Now uses a semantic cache:
+      1) Embed the user_text and look for a close match in memory.
+      2) If similarity >= threshold -> reuse cached 'user_needs'.
+      3) Else -> call LLM, parse, store in cache.
     """
     if not user_text or not user_text.strip():
         return []
 
+    cleaned_text = user_text.strip()
+
+    # ---------- 1) Try semantic cache ----------
+    try:
+        query_vec = embed_text(cleaned_text)
+        cache = get_user_needs_cache()
+        cached = cache.lookup(query_vec, min_sim=0.90)  # tweak threshold if needed
+        if cached is not None:
+            # Already structured, just return it
+            return cached
+    except Exception:
+        # If embedding/cache fails, we silently fall back to normal LLM flow
+        pass
+
+    # ---------- 2) Fallback / fresh LLM call ----------
     try:
         client = get_openai_client()
         model = get_default_model()
@@ -47,7 +65,7 @@ def interpret_user_needs(user_text: str | None) -> List[Dict[str, Any]]:
                     "role": "user",
                     "content": (
                         "User text:\n"
-                        f"{user_text}\n\n"
+                        f"{cleaned_text}\n\n"
                         "Return a JSON object with a single key 'user_needs'."
                     ),
                 },
@@ -77,6 +95,18 @@ def interpret_user_needs(user_text: str | None) -> List[Dict[str, Any]]:
                     "source": "user_text",
                 }
             )
+
+        # ---------- 3) Store in cache for future similar queries ----------
+        try:
+            # re-use query_vec if we computed it earlier, else recompute
+            if "query_vec" not in locals() or query_vec is None:
+                query_vec = embed_text(cleaned_text)
+            cache = get_user_needs_cache()
+            cache.add(query_vec, cleaned)
+        except Exception:
+            # cache failure should never break main functionality
+            pass
+
         return cleaned
 
     except Exception:

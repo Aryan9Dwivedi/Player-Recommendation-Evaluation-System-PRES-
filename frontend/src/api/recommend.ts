@@ -15,10 +15,15 @@ export interface RecommendationResponse {
   area: string;
   feature_cols: string[];
   players: RecommendationPlayer[];
+  note?: string;
 }
 
+/**
+ * Fetch player recommendations from the backend.
+ * Sends team name and recommendation context (from /analyze endpoint)
+ */
 export async function fetchRecommendations(
-  team: string,
+  team: string | undefined,
   recommendationInput: any
 ): Promise<RecommendationResponse> {
   const res = await fetch("http://127.0.0.1:8000/recommend", {
@@ -28,7 +33,7 @@ export async function fetchRecommendations(
       accept: "application/json",
     },
     body: JSON.stringify({
-      team,
+      team: team ?? "Chicago Fire",
       recommendation_input: recommendationInput,
     }),
   });
@@ -40,6 +45,5 @@ export async function fetchRecommendations(
     );
   }
 
-  const data = (await res.json()) as RecommendationResponse;
-  return data;
+  return (await res.json()) as RecommendationResponse;
 }
