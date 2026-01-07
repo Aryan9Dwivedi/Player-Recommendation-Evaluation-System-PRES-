@@ -10,7 +10,7 @@ from app.analysis_engine.loader import (
     load_fbref_team_data,
     build_team_feature_matrix,
     load_chicago_roster,
-    load_mls_master,  # NEW
+    load_mls_master,
 )
 from app.analysis_engine.diagnostics import compute_team_diagnostics
 from app.analysis_engine.team_profiles import compute_team_style_profile
@@ -18,22 +18,22 @@ from app.analysis_engine.analysis_json import build_analysis_json
 from app.llm.interpret_needs import interpret_user_needs
 from app.llm.generate_report import generate_report
 from app.player_eval import compute_player_evals
-from app.recommender import recommend_players  # NEW
+from app.recommender import recommend_players
 
 
-# 1) Create the app
 app = FastAPI(
     title="MLS Team Analysis Engine",
     description="Issue analysis engine for Chicago Fire / MLS teams.",
     version="0.1.0",
 )
 
-# 2) Add CORS so frontend (localhost:5173) can call it
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "*"
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -72,18 +72,21 @@ class RecommendResponse(BaseModel):
     players: List[Dict[str, Any]]
 
 
-# 3) Load data once at startup
+print("[STARTUP] Loading FBref data...")
 fbref_data = load_fbref_team_data()
+print("[STARTUP] FBref data loaded")
+
+print("[STARTUP] Building team features...")
 team_features = build_team_feature_matrix(fbref_data)
-mls_master_df = load_mls_master()  # NEW
+print("[STARTUP] Team features built")
+
+print("[STARTUP] Loading MLS Master...")
+mls_master_df = load_mls_master()
+print("[STARTUP] MLS Master loaded")
 
 
 def summarize_team_players(team_name: str) -> Dict[str, Any]:
-    """
-    Build a simple player-level summary for diagnostics.
-
-    For now we only support Chicago Fire via the roster file.
-    """
+    """Build a simple player-level summary for diagnostics."""
     summary: Dict[str, Any] = {}
     if team_name != "Chicago Fire":
         return summary
@@ -106,7 +109,6 @@ def summarize_team_players(team_name: str) -> Dict[str, Any]:
     if col_min:
         df = df.sort_values(col_min, ascending=False)
 
-    # Overview numbers
     if col_age:
         avg_age = float(df[col_age].mean())
     else:
@@ -117,7 +119,6 @@ def summarize_team_players(team_name: str) -> Dict[str, Any]:
     else:
         total_minutes = None
 
-    # Top scorer and top xG
     top_scorer = None
     top_scorer_goals = None
     if col_gls and col_name:
@@ -133,7 +134,6 @@ def summarize_team_players(team_name: str) -> Dict[str, Any]:
         top_xg = float(top_row_xg[col_xg] or 0)
 
     key_players = []
-    # top 8 by minutes (or all if fewer)
     for _, row in df.head(8).iterrows():
         key_players.append(
             {
@@ -161,119 +161,174 @@ def summarize_team_players(team_name: str) -> Dict[str, Any]:
 
 @app.post("/analyze", response_model=AnalyzeResponse)
 def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
-    # 1) Core diagnostics: what does data say about strengths/weaknesses?
-    diagnostics = compute_team_diagnostics(fbref_data, req.team)
-
-    # 1b) Player-level summary from Chicago Fire roster (for now)
+    print("\n" + "="*80)
+    print(f"[ANALYZE] START - Team: {req.team}, User Text: {req.user_text}")
+    print("="*80)
+    
     try:
-        player_summary = summarize_team_players(req.team)
+        # STEP 1: Core diagnostics
+        print("\n[STEP 1] Computing team diagnostics...")
+        try:
+            diagnostics = compute_team_diagnostics(fbref_data, req.team)
+            print(f"[STEP 1] ✓ Diagnostics complete. Keys: {list(diagnostics.keys())}")
+        except Exception as e:
+            print(f"[STEP 1] ✗ FAILED: {str(e)}")
+            raise
+
+        # STEP 1b: Player summary
+        print("\n[STEP 1B] Computing player summary...")
+        try:
+            player_summary = summarize_team_players(req.team)
+            print(f"[STEP 1B] ✓ Player summary complete")
+        except Exception as e:
+            print(f"[STEP 1B] ✗ FAILED (non-critical): {str(e)}")
+            player_summary = {}
+
+        diagnostics["player_summary"] = player_summary
+
+        # STEP 2: Style profile
+        print("\n[STEP 2] Computing style profile...")
+        try:
+            style_profile = compute_team_style_profile(team_features, req.team)
+            print(f"[STEP 2] ✓ Style profile complete")
+        except Exception as e:
+            print(f"[STEP 2] ✗ FAILED: {str(e)}")
+            raise
+
+        # STEP 3: User needs
+        print("\n[STEP 3] Interpreting user needs...")
+        try:
+            user_needs: List[Dict[str, Any]] = interpret_user_needs(req.user_text or "")
+            print(f"[STEP 3] ✓ Detected {len(user_needs)} user needs")
+        except Exception as e:
+            print(f"[STEP 3] ✗ FAILED: {str(e)}")
+            raise
+
+        # STEP 4: Build analysis JSON
+        print("\n[STEP 4] Building analysis JSON...")
+        try:
+            analysis_json = build_analysis_json(
+                team_name=req.team,
+                diagnostics=diagnostics,
+                user_needs=user_needs,
+                league="MLS",
+                style_profile=style_profile,
+            )
+            print(f"[STEP 4] ✓ Analysis JSON built")
+        except Exception as e:
+            print(f"[STEP 4] ✗ FAILED: {str(e)}")
+            raise
+
+        # STEP 5: Generate report
+        print("\n[STEP 5] Generating LLM report...")
+        try:
+            stats = diagnostics.get("stats", {})
+            print(f"[STEP 5] Calling generate_report(team_name={req.team}, analysis_json=..., stats=...)")
+            report = generate_report(req.team, analysis_json, stats)
+            print(f"[STEP 5] ✓ Report generated ({len(report)} chars)")
+        except Exception as e:
+            print(f"[STEP 5] ✗ FAILED: {str(e)}")
+            print(f"[STEP 5] Report generation failed, using fallback")
+            report = f"Report generation failed: {str(e)}"
+
+        # STEP 6: Return response
+        print("\n[STEP 6] Returning response...")
+        response = AnalyzeResponse(
+            stats=diagnostics.get("stats", {}),
+            analysis_json=analysis_json,
+            report=report,
+        )
+        print("[STEP 6] ✓ Response complete!")
+        print("="*80)
+        return response
+    
     except Exception as e:
-        print("player_summary error:", e)
-        player_summary = {}
-
-    diagnostics["player_summary"] = player_summary
-
-    # 2) Style profile (cluster + PCA) using the precomputed feature matrix
-    style_profile = compute_team_style_profile(team_features, req.team)
-
-    # 3) User needs: ...
-    user_needs: List[Dict[str, Any]] = interpret_user_needs(req.user_text or "")
-
-    # 4) Build ANALYSIS JSON (includes recommendation_input)
-    analysis_json = build_analysis_json(
-        team_name=req.team,
-        diagnostics=diagnostics,
-        user_needs=user_needs,
-        league="MLS",
-        style_profile=style_profile,
-    )
-
-    # 5) LLM-generated report
-    report = generate_report(analysis_json, diagnostics["stats"])
-
-    # 6) Return everything for frontend + recommender
-    return AnalyzeResponse(
-        stats=diagnostics["stats"],
-        analysis_json=analysis_json,
-        report=report,
-    )
+        print(f"\n[ERROR] Unhandled exception: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        print("="*80)
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
 
 
 @app.post("/recommend", response_model=RecommendResponse)
 def recommend(req: RecommendRequest) -> RecommendResponse:
-    """
-    Given the recommendation_input blob from /analyze, return candidate players.
+    """Given recommendation_input from /analyze, return candidate players."""
+    print(f"\n[RECOMMEND] Starting...")
+    
+    try:
+        rec_dict = recommend_players(
+            mls_players=mls_master_df,
+            recommendation_input=req.recommendation_input,
+            top_n=10,
+        )
 
-    Uses:
-      - user_needs (area + priority),
-      - team_issues / strengths,
-      - MLS_Master player-level data (features),
-      - and an ML scoring layer (standardization + linear weights).
-    """
-    rec_dict = recommend_players(
-        mls_players=mls_master_df,
-        recommendation_input=req.recommendation_input,
-        top_n=10,
-    )
-
-    return RecommendResponse(
-        area=rec_dict.get("area", "attack"),
-        feature_cols=rec_dict.get("feature_cols", []),
-        players=rec_dict.get("players", []),
-    )
+        print(f"[RECOMMEND] ✓ Returning {len(rec_dict.get('players', []))} recommendations")
+        return RecommendResponse(
+            area=rec_dict.get("area", "attack"),
+            feature_cols=rec_dict.get("feature_cols", []),
+            players=rec_dict.get("players", []),
+        )
+    
+    except Exception as e:
+        print(f"[RECOMMEND] ✗ ERROR: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/roster/{team_name}")
 def get_roster(team_name: str) -> Dict[str, Any]:
-    """
-    Simple roster endpoint. For now we only support Chicago Fire.
-    Returns all players for that team, sorted by minutes desc.
-    """
+    """Get team roster."""
+    print(f"\n[ROSTER] Loading {team_name}...")
+    
     if team_name != "Chicago Fire":
         raise HTTPException(status_code=404, detail="Roster not available for this team yet.")
 
-    df = load_chicago_roster()
+    try:
+        df = load_chicago_roster()
 
-    # Helper to choose a column name from candidates
-    def pick_col(candidates: List[str]) -> Optional[str]:
-        for c in candidates:
-            if c in df.columns:
-                return c
-        return None
+        def pick_col(candidates: List[str]) -> Optional[str]:
+            for c in candidates:
+                if c in df.columns:
+                    return c
+            return None
 
-    col_name = pick_col(["Player", "Name"])
-    if col_name is None:
-        raise HTTPException(status_code=500, detail="Could not find player name column in roster file.")
+        col_name = pick_col(["Player", "Name"])
+        if col_name is None:
+            raise HTTPException(status_code=500, detail="Could not find player name column in roster file.")
 
-    col_pos = pick_col(["Pos", "Position"])
-    col_age = pick_col(["Age"])
-    col_min = pick_col(["Min", "Minutes"])
-    col_gls = pick_col(["Gls", "Goals"])
-    col_xg = pick_col(["xG", "xG_total", "xG.1"])
+        col_pos = pick_col(["Pos", "Position"])
+        col_age = pick_col(["Age"])
+        col_min = pick_col(["Min", "Minutes"])
+        col_gls = pick_col(["Gls", "Goals"])
+        col_xg = pick_col(["xG", "xG_total", "xG.1"])
 
-    # Sort by minutes desc if available
-    if col_min:
-        df = df.sort_values(col_min, ascending=False)
+        if col_min:
+            df = df.sort_values(col_min, ascending=False)
 
-    players: List[PlayerSummary] = []
+        players: List[PlayerSummary] = []
 
-    # NO head(12) → send everyone (frontend will scroll)
-    for _, row in df.iterrows():
-        players.append(
-            PlayerSummary(
-                name=str(row[col_name]),
-                position=str(row[col_pos]) if col_pos and not pd.isna(row[col_pos]) else None,
-                minutes=float(row[col_min]) if col_min and not pd.isna(row[col_min]) else None,
-                age=float(row[col_age]) if col_age and not pd.isna(row[col_age]) else None,
-                goals=float(row[col_gls]) if col_gls and not pd.isna(row[col_gls]) else None,
-                xg=float(row[col_xg]) if col_xg and not pd.isna(row[col_xg]) else None,
+        for _, row in df.iterrows():
+            players.append(
+                PlayerSummary(
+                    name=str(row[col_name]),
+                    position=str(row[col_pos]) if col_pos and not pd.isna(row[col_pos]) else None,
+                    minutes=float(row[col_min]) if col_min and not pd.isna(row[col_min]) else None,
+                    age=float(row[col_age]) if col_age and not pd.isna(row[col_age]) else None,
+                    goals=float(row[col_gls]) if col_gls and not pd.isna(row[col_gls]) else None,
+                    xg=float(row[col_xg]) if col_xg and not pd.isna(row[col_xg]) else None,
+                )
             )
-        )
 
-    return {
-        "team": team_name,
-        "players": [p.model_dump() for p in players],
-    }
+        print(f"[ROSTER] ✓ Loaded {len(players)} players")
+        return {
+            "team": team_name,
+            "players": [p.model_dump() for p in players],
+        }
+    
+    except Exception as e:
+        print(f"[ROSTER] ✗ ERROR: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/players/eval")
@@ -282,11 +337,19 @@ def players_eval(
     min_value: Optional[float] = None,
     max_value: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """
-    Returns:
-      {
-        'players': [...],
-        'meta': { value_min, value_max, perf_min, perf_max, team }
-      }
-    """
-    return compute_player_evals(team=team, min_value=min_value, max_value=max_value)
+    """Returns player evaluation data."""
+    print(f"\n[EVAL] Computing for {team}...")
+    
+    try:
+        return compute_player_evals(team=team, min_value=min_value, max_value=max_value)
+    except Exception as e:
+        print(f"[EVAL] ✗ ERROR: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.on_event("startup")
+async def startup():
+    """Initialize on startup."""
+    print("\n" + "="*80)
+    print("PRES API STARTUP COMPLETE")
+    print("="*80 + "\n")

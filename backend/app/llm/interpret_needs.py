@@ -1,122 +1,204 @@
 from __future__ import annotations
 
-from typing import List, Dict, Any
 import json
+from typing import Optional
 
 from app.llm.client import get_openai_client, get_default_model
-from app.llm.semantic_cache import embed_text, get_user_needs_cache
+
+TACTICAL_AREAS = {
+    "attack": ["goal", "finish", "score", "striker", "forward", "offensive", "shooting", "clinical"],
+    "defense": ["defend", "concede", "clean sheet", "defensive", "backline", "defender", "cb", "rb", "lb", "protect", "stop goals", "errors", "conceding"],
+    "possession": ["possession", "control", "pass", "ball retention", "technical", "passing"],
+    "creation": ["chance", "assist", "create", "creativity", "playmaking", "midfield"]
+}
 
 
-def interpret_user_needs(user_text: str | None) -> List[Dict[str, Any]]:
+def interpret_user_needs(user_text: str) -> dict:
     """
-    Turn scout/coach free-text into a list of structured 'user_needs'.
-
-    Now uses a semantic cache:
-      1) Embed the user_text and look for a close match in memory.
-      2) If similarity >= threshold -> reuse cached 'user_needs'.
-      3) Else -> call LLM, parse, store in cache.
+    Parse user text to extract structured tactical needs.
+    Supports: attack, defense, possession, creation
     """
+    
     if not user_text or not user_text.strip():
-        return []
+        return {
+            "user_needs": [],
+            "tactical_areas": [],
+        }
+    
+    print("[INTERPRET] Input: " + user_text)
+    
+    user_lower = user_text.lower()
+    detected_areas = []
+    
+    # STEP 1: Keyword detection (IMPROVED FOR DEFENSE)
+    for area in TACTICAL_AREAS:
+        keywords = TACTICAL_AREAS[area]
+        for keyword in keywords:
+            if keyword in user_lower:
+                detected_areas.append(area)
+                print("[INTERPRET] Found '" + keyword + "' -> " + area)
+                break
+    
+    detected_areas = list(set(detected_areas))
+    
+    # STEP 2: If no keywords, try LLM
+    if not detected_areas:
+        print("[INTERPRET] No keywords, trying LLM")
+        llm_areas = _llm_detect_areas(user_text)
+        detected_areas = llm_areas if llm_areas else ["attack"]
+    
+    print("[INTERPRET] Detected areas: " + str(detected_areas))
+    
+    # STEP 3: Parse into structured needs
+    user_needs = _llm_parse_needs(user_text, detected_areas)
+    
+    return {
+        "user_needs": user_needs,
+        "tactical_areas": detected_areas,
+    }
 
-    cleaned_text = user_text.strip()
 
-    # ---------- 1) Try semantic cache ----------
-    try:
-        query_vec = embed_text(cleaned_text)
-        cache = get_user_needs_cache()
-        cached = cache.lookup(query_vec, min_sim=0.90)  # tweak threshold if needed
-        if cached is not None:
-            # Already structured, just return it
-            return cached
-    except Exception:
-        # If embedding/cache fails, we silently fall back to normal LLM flow
-        pass
-
-    # ---------- 2) Fallback / fresh LLM call ----------
+def _llm_detect_areas(user_text: str) -> list:
+    """Use LLM to detect tactical areas if keywords don't match."""
     try:
         client = get_openai_client()
         model = get_default_model()
-
-        system_prompt = (
-            "You are an assistant for a football analytics & recruitment tool.\n"
-            "Your job is to read the scout's free-text description of problems and\n"
-            "convert it into a JSON array of 'user_needs' objects.\n\n"
-            "Each need must follow:\n"
-            "{\n"
-            '  \"type\": \"tactical_issue\" | \"squad_composition\" | \"contract_constraint\",\n'
-            '  \"area\": \"attack\" | \"defense\" | \"possession\" | \"transition\" | \"goalkeeping\",\n'
-            '  \"sub_area\": string,\n'
-            '  \"priority\": \"low\" | \"medium\" | \"high\"\n'
-            "}\n\n"
-            "Rules:\n"
-            "- Only output valid JSON (no comments, no extra text).\n"
-            "- Wrap the array in an object with key 'user_needs'.\n"
-            "- Use 'tactical_issue' when in doubt.\n"
-            "- If not sure about priority, use 'medium'.\n"
-        )
-
-        completion = client.chat.completions.create(
+        
+        prompt = "Analyze this football concern and identify the tactical area(s):\n\n"
+        prompt += '"' + user_text + '"\n\n'
+        prompt += "Respond with ONLY JSON: {\"areas\": [\"area1\", \"area2\"]}\n"
+        prompt += "Choose from: attack, defense, possession, creation\n"
+        prompt += "If about defending/stopping goals/conceding -> defense\n"
+        prompt += "If about scoring/finishing -> attack\n"
+        prompt += "Response:"
+        
+        response = client.chat.completions.create(
             model=model,
-            temperature=0.2,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": (
-                        "User text:\n"
-                        f"{cleaned_text}\n\n"
-                        "Return a JSON object with a single key 'user_needs'."
-                    ),
-                },
-            ],
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=50,
+            timeout=5
         )
+        
+        result_text = response.choices[0].message.content.strip()
+        parsed = json.loads(result_text)
+        areas = parsed.get("areas", [])
+        print("[INTERPRET] LLM detected: " + str(areas))
+        return areas
+    
+    except Exception as e:
+        print("[INTERPRET] LLM detection failed: " + str(e))
+        return []
 
-        raw_content = completion.choices[0].message.content
-        data = json.loads(raw_content)
-        needs = data.get("user_needs", [])
-        if not isinstance(needs, list):
-            return []
 
-        cleaned: List[Dict[str, Any]] = []
-        for n in needs:
-            if not isinstance(n, dict):
-                continue
-            t = n.get("type", "tactical_issue")
-            area = n.get("area", "attack")
-            sub_area = n.get("sub_area", "general")
-            priority = n.get("priority", "medium")
-            cleaned.append(
-                {
-                    "type": str(t),
-                    "area": str(area),
-                    "sub_area": str(sub_area),
-                    "priority": str(priority),
-                    "source": "user_text",
-                }
-            )
+def _llm_parse_needs(user_text: str, detected_areas: list) -> list:
+    """
+    Use LLM to parse user text into structured needs.
+    IMPROVED: Better prompting for defensive scenarios.
+    """
+    try:
+        client = get_openai_client()
+        model = get_default_model()
+        
+        areas_str = ", ".join(detected_areas) if detected_areas else "attack"
+        
+        prompt = "Parse this coaching concern into tactical needs:\n\n"
+        prompt += "Input: \"" + user_text + "\"\n"
+        prompt += "Areas: " + areas_str + "\n\n"
+        prompt += "Respond with ONLY a JSON array. Each item has:\n"
+        prompt += "- type: \"tactical_issue\" or \"player_type\"\n"
+        prompt += "- area: attack/defense/possession/creation\n"
+        prompt += "- priority: high/medium/low\n"
+        prompt += "- description: brief text\n"
+        prompt += "- sub_area: specific detail\n\n"
+        prompt += "IMPORTANT: If defending/conceding/defensive -> area must be 'defense'\n"
+        prompt += "Example:\n"
+        prompt += "[\n"
+        prompt += "  {\n"
+        prompt += '    "type": "tactical_issue",\n'
+        prompt += '    "area": "defense",\n'
+        prompt += '    "priority": "high",\n'
+        prompt += '    "description": "Team concedes late goals",\n'
+        prompt += '    "sub_area": "late-game defending"\n'
+        prompt += "  }\n"
+        prompt += "]\n\n"
+        prompt += "Response:"
+        
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=300,
+            timeout=5
+        )
+        
+        result_text = response.choices[0].message.content.strip()
+        
+        if result_text.startswith("```"):
+            result_text = result_text.split("```")[1]
+            if result_text.startswith("json"):
+                result_text = result_text[4:]
+            result_text = result_text.strip()
+        
+        parsed = json.loads(result_text)
+        
+        if isinstance(parsed, list):
+            valid_needs = []
+            for need in parsed:
+                if isinstance(need, dict) and "area" in need and "type" in need:
+                    if need["area"] not in ["attack", "defense", "possession", "creation"]:
+                        need["area"] = detected_areas[0] if detected_areas else "attack"
+                    valid_needs.append(need)
+            return valid_needs if valid_needs else _default_needs(detected_areas)
+        else:
+            return _default_needs(detected_areas)
+    
+    except Exception as e:
+        print("[INTERPRET] LLM parse failed: " + str(e))
+        return _default_needs(detected_areas)
 
-        # ---------- 3) Store in cache for future similar queries ----------
-        try:
-            # re-use query_vec if we computed it earlier, else recompute
-            if "query_vec" not in locals() or query_vec is None:
-                query_vec = embed_text(cleaned_text)
-            cache = get_user_needs_cache()
-            cache.add(query_vec, cleaned)
-        except Exception:
-            # cache failure should never break main functionality
-            pass
 
-        return cleaned
-
-    except Exception:
-        # Fallback: at least we record a generic concern
-        return [
+def _default_needs(areas: list) -> list:
+    """Fallback structured needs if LLM fails."""
+    area = areas[0] if areas else "attack"
+    
+    defaults = {
+        "attack": [
             {
                 "type": "tactical_issue",
                 "area": "attack",
-                "sub_area": "general",
+                "priority": "high",
+                "description": "Team needs to improve offensive output",
+                "sub_area": "finishing"
+            }
+        ],
+        "defense": [
+            {
+                "type": "tactical_issue",
+                "area": "defense",
+                "priority": "high",
+                "description": "Team needs defensive reinforcement",
+                "sub_area": "defensive stability"
+            }
+        ],
+        "possession": [
+            {
+                "type": "tactical_issue",
+                "area": "possession",
                 "priority": "medium",
-                "source": "user_text_fallback",
+                "description": "Team needs better ball control",
+                "sub_area": "possession percentage"
+            }
+        ],
+        "creation": [
+            {
+                "type": "tactical_issue",
+                "area": "creation",
+                "priority": "medium",
+                "description": "Team needs better chance creation",
+                "sub_area": "midfield creativity"
             }
         ]
+    }
+    
+    return defaults.get(area, defaults["attack"])
